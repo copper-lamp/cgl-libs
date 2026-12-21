@@ -296,16 +296,58 @@ test('a sole canonical approved shard is never silently erased by generation', (
   const entry = syntheticModule(fixture, 'approved');
   fixture.writeJson('modules/a-b.json', syntheticShard(entry));
   fixture.cli('validate.mjs', ['--schema', '--source-only']);
-  // Ownership is ambiguous without a separate input directory. Until migrated,
-  // fail closed rather than discarding the only copy of an approved module.
+  // A legacy shard not attested by the previous index must be migrated, not erased.
   assertBuildRefusesWithoutWrites(fixture);
   assert.deepEqual(fixture.readJson('modules/a-b.json').modules, [entry]);
+});
+
+test('first module listing flows from source to reproducible validated output', (t) => {
+  const fixture = createFixture(t);
+  const approved = syntheticModule(fixture, 'approved');
+  const pending = structuredClone(approved);
+  pending.id = 'audit.pending';
+  pending.i18n_namespace = 'audit-pending';
+  pending.status = 'pending';
+  pending.author.verified = false;
+  const sourcePath = 'modules/source/a-b.json';
+  const outputPath = 'modules/a-b.json';
+  const source = syntheticShard(approved);
+  source.modules.push(pending);
+  fixture.writeJson(sourcePath, source);
+  fixture.cli('validate.mjs', ['--generated-guard']);
+  approved.author.verified = false;
+  fixture.writeJson(sourcePath, source);
+  assertError(fixture.cli('validate.mjs', ['--schema', '--source-only'], 1), approved.id, 'author.verified');
+  approved.author.verified = true;
+  fixture.writeJson(sourcePath, source);
+  fixture.cli('validate.mjs', ['--schema', '--source-only']);
+  fixture.cli('build-index.mjs', ['--frozen-time', NEXT_TIME]);
+  fixture.cli('validate.mjs', ['--schema']);
+  fixture.cli('build-index.mjs', ['--check']);
+  assertIndexedBytes(fixture);
+  assert.deepEqual(fixture.readJson(sourcePath), source);
+  assert.deepEqual(fixture.readJson(outputPath).modules, [approved]);
+  assert.equal(fixture.readJson('modules/by-id.json')[approved.id], outputPath);
+  assert.equal(fixture.readJson('modules/by-id.json')[pending.id], undefined);
+  assertError(fixture.cli('validate.mjs', ['--generated-guard'], 1), outputPath, '文件');
+  fixture.git('add', outputPath);
+  fixture.commit('test: simulate a submitted generated shard');
+  assertError(fixture.cli('validate.mjs', ['--generated-guard'], 1), outputPath, '文件');
+
+  // A previously indexed output can be cleaned up when its entry is retired.
+  approved.status = 'pending';
+  fixture.writeJson(sourcePath, source);
+  fixture.cli('build-index.mjs', ['--frozen-time', NEXT_TIME]);
+  fixture.cli('validate.mjs', ['--schema']);
+  fixture.cli('build-index.mjs', ['--check']);
+  assert.equal(existsSync(join(fixture.root, outputPath)), false);
+  assert.deepEqual(fixture.readJson(sourcePath), source);
 });
 
 test('generation refuses to overwrite pending entries in an output-shaped shard', (t) => {
   const fixture = createFixture(t);
   const approved = syntheticModule(fixture, 'approved');
-  fixture.writeJson('modules/source.json', syntheticShard(approved));
+  fixture.writeJson('modules/source/a-b.json', syntheticShard(approved));
   const pending = structuredClone(approved);
   pending.id = 'audit.pending';
   pending.i18n_namespace = 'audit-pending';
@@ -335,7 +377,7 @@ test('MCBE object key order is irrelevant but upstream source order is significa
 test('source-only retains module semantic checks such as inverted launcher ranges', (t) => {
   const fixture = createFixture(t);
   const entry = syntheticModule(fixture);
-  const writeSource = () => fixture.writeJson('modules/source.json', syntheticShard(entry));
+  const writeSource = () => fixture.writeJson('modules/source/a-b.json', syntheticShard(entry));
   writeSource();
   fixture.cli('validate.mjs', ['--schema', '--source-only']);
   entry.min_launcher = '0.2.0';
