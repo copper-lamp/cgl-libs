@@ -81,9 +81,7 @@ jobs:
       # 提交前先自查：避免把一份验签不过或结构不对的索引推上 main。
       - name: Verify signature before commit
         id: verify_signature
-        env:
-          MINISIGN_PUBLIC_KEY: ${{ secrets.MINISIGN_PUBLIC_KEY }}
-        run: node tools/sign.mjs --verify
+        run: node tools/sign.mjs --verify --public-key .local/cgl-libs.pub
 
       - name: Verify reproducibility
         run: node tools/build-index.mjs --check
