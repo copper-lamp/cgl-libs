@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-21T06:09:03Z",
+  "range": "c-d",
+  "modules": [
+    {
+      "id": "copper-lamp.player",
+      "i18n_namespace": "player",
+      "display_name": "铜傀儡播放器",
+      "summary": {
+        "zh-CN": "多平台音乐客户端：启动器内浏览与播放，游戏内浮层遥控。",
+        "en-US": "Multi-platform music client for the launcher and an in-game overlay."
+      },
+      "author": {
+        "name": "copper-lamp",
+        "contact": "https://github.com/copper-lamp",
+        "verified": false
+      },
+      "repo": "https://github.com/magicobs0z/coppermusic",
+      "license": "GPL-3.0-or-later",
+      "channel": "stable",
+      "version": "0.1.0",
+      "published_at": "2026-12-21T06:09:03Z",
+      "platforms": [
+        "windows-x86_64"
+      ],
+      "min_launcher": "0.0.6",
+      "max_launcher": null,
+      "api_version": 1,
+      "icon": {
+        "path": "assets/icons/copper-lamp.player.png",
+        "sha256": "85441a97bd6e9da5c0892801176eefe3e8f0b4b83fd76d3237f00db9406dabe4",
+        "size": 5810
+      },
+      "assets": [
+        {
+          "platform": "windows-x86_64",
+          "url": "https://github.com/magicobs0z/coppermusic/releases/download/v0.1.0/copper-lamp.player-0.1.0-windows-x86_64.cglm",
+          "mirrors": [],
+          "size": 18719724,
+          "sha256": "bc3a7a29c69d81d55a7e0b39d4383f0535c8a623fd2993bfa0ad6be39f4d5f35"
+        }
+      ],
+      "permissions": [
+        "network"
+      ],
+      "permissions_derived": {
+        "network": true,
+        "spawn_process": false,
+        "write_outside_module_dir": false
+      },
+      "changelog": {
+        "zh-CN": "- 首次发布铜傀儡播放器：在启动器内浏览、搜索和播放音乐，管理播放队列、歌单及播放历史。\n- Windows x64 包内含原生播放后端和游戏内浮层。联网访问音乐服务；游戏内浮层使用宿主单独授予的能力。\n- 需要支持 `.cglm` v4 原生后端的铜傀儡启动器。",
+        "en-US": "- 首次发布铜傀儡播放器：在启动器内浏览、搜索和播放音乐，管理播放队列、歌单及播放历史。\n- Windows x64 包内含原生播放后端和游戏内浮层。联网访问音乐服务；游戏内浮层使用宿主单独授予的能力。\n- 需要支持 `.cglm` v4 原生后端的铜傀儡启动器。"
+      },
+      "status": "pending",
+      "yanked": false,
+      "yank_reason": null
+    }
+  ]
+}

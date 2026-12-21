@@ -359,28 +359,33 @@ export function buildIndexEntry({ kind, path, sha256, size, commit }) {
 
 const SHARD_FILE_EXCLUDES = new Set(['_index.json', 'by-id.json']);
 
-/**
- * 扫描 modules/*.json 分片文件（排除 _index.json 与 by-id.json 两个生成物）。
- *
- * 返回 [{ name, range, absPath, relativePath, exists }]；range 为文件名去扩展名。
- * 目录不存在时返回空数组，不抛错（空仓库必须能跑通，见 2.8.4 与任务要求）。
- */
-export function listShardFiles() {
-  const dir = join(REPO_ROOT, 'modules');
+/** 源分片仅从 modules/source/ 读取，根目录 JSON 从不作为模块输入。 */
+export function listSourceShardFiles() {
+  return listShardFiles('modules/source');
+}
+
+/** 发布分片位于 modules/；保留所有非索引 JSON 以检测未迁移的旧文件。 */
+export function listPublishedShardFiles() {
+  return listShardFiles('modules');
+}
+
+function listShardFiles(directory) {
+  const dir = join(REPO_ROOT, directory);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
   return readdirSync(dir)
     .filter((name) => name.endsWith('.json'))
-    .filter((name) => !SHARD_FILE_EXCLUDES.has(name))
+    .filter((name) => directory !== 'modules' || !SHARD_FILE_EXCLUDES.has(name))
     .sort(compareByBytes)
-    .map((name) => {
-      const range = name.slice(0, -'.json'.length);
-      return {
-        name,
-        range,
-        absPath: join(dir, name),
-        relativePath: `modules/${name}`,
-      };
-    });
+    .map((name) => ({
+      range: name.slice(0, -'.json'.length),
+      absPath: join(dir, name),
+      relativePath: `${directory}/${name}`,
+    }));
+}
+
+/** 路径级所有权，不依赖文件内容或文件是否仍存在。 */
+export function isGeneratedPath(path) {
+  return GENERATED_FILES.includes(path) || /^modules\/[^/]+\.json$/.test(path);
 }
 
 /**
@@ -392,7 +397,7 @@ export function listShardFiles() {
 export function collectModuleEntries() {
   const entries = [];
   const errors = [];
-  const shardFiles = listShardFiles();
+  const shardFiles = listSourceShardFiles();
 
   for (const shard of shardFiles) {
     let doc;
@@ -444,43 +449,4 @@ export function groupApprovedEntries(entries) {
     list.sort((a, b) => compareByBytes(a.id, b.id));
   }
   return groups;
-}
-
-/**
- * 判断 modules/<name>.json 是否为生成工具自己的产物。
- *
- * 背景：build-index.mjs 的产物就写在 modules/ 下，而 2.8.4 又要求"扫描 modules/*.json"。
- * 若不加区分，第二次运行会把上一次的产物当成新的条目来源，导致条目被重复计入
- * （实测：4 条会被读成 8 条；validate 会误报 id 重复）。
- *
- * 判据（全部满足才算生成物）：
- *   1. 顶层键恰好是 { schema_version, generated_at, range, modules }；
- *   2. range 等于文件名去扩展名；
- *   3. 文件内所有条目的 id 首字符都落在该 range 内（归属正确）；
- *   4. 至少存在一条条目。
- *
- * 任何一条不满足都按"源分片"处理，从而让归属错误或含异类条目的文件继续参与校验，
- * 不会静默消失。
- */
-export function isGeneratedShardFile(relativePath) {
-  const range = rangeForShardPath(relativePath);
-  if (range === null) return false;
-  let doc;
-  try {
-    doc = JSON.parse(readFileSync(join(REPO_ROOT, relativePath), 'utf8'));
-  } catch {
-    return false;
-  }
-  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return false;
-
-  const keys = Object.keys(doc).sort();
-  const expectedKeys = ['generated_at', 'modules', 'range', 'schema_version'];
-  if (keys.length !== expectedKeys.length || keys.some((k, i) => k !== expectedKeys[i])) return false;
-  if (doc.range !== range) return false;
-  if (!Array.isArray(doc.modules) || doc.modules.length === 0) return false;
-
-  return doc.modules.every(
-    (m) => m !== null && typeof m === 'object' && !Array.isArray(m)
-      && typeof m.id === 'string' && shardRangeForId(m.id) === range,
-  );
 }
