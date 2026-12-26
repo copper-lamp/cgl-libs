@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-23T08:43:50Z",
+  "generated_at": "2026-12-26T08:36:29Z",
   "upstream": {
     "repo": "LiteLDev/minecraft-windows-gdk-version-db",
     "commit": "b0d405d4473dfbb778d8b8f3d994bdc2db5d510a",
@@ -15,5 +15,5 @@
     "release": 35
   },
   "manifest_path": "mcbe/manifest.json",
-  "manifest_sha256": "883d36e405ecd41fb3a8fabad58a4f04b25a331fc8a668f4a2fd2fdc885d24c1"
+  "manifest_sha256": "116e29fc2d27fa761da2d03aa17b84f2290343f881628ae16e9e005eea8c296f"
 }
