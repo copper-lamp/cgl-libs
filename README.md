@@ -22,9 +22,9 @@ git remote set-head origin -a
 
 以下文件全部由 CI 生成，人工修改会被 `validate.yml` 直接拒绝：
 
-`index.json`、`index.json.sha256`、`index.json.minisig`、`modules/_index.json`、`modules/by-id.json`，以及 `modules/<range>.json` 全部内容（由 `tools/build-index.mjs` 从提交数据重写）。
+`index.json`、`index.json.sha256`、`index.json.minisig`、`modules/_index.json`、`modules/by-id.json`，以及 `modules/<range>.json` 全部内容（由 `tools/build-index.mjs` 从 `modules/source/<range>.json` 生成）。
 
-模块作者**只需要**新增/修改分片内的条目与图标；索引与分片格式由工具统一产出。
+模块作者只修改 `modules/source/` 的源分片和 `assets/icons/` 下的图标；CI 仅把 `approved` 的官方条目复制到原有客户端分片地址。
 
 
 ## 四、如何提交一个模块
@@ -38,10 +38,10 @@ git remote set-head origin -a
 ### 4.2 提交步骤
 
 1. Fork 本仓库，新建分支。
-2. 在 `modules/<range>.json` 的 `modules` 数组中新增条目（`range` 由模块 id 的首字符决定：`[0-9]` 归 `0-9.json`，`[a-z]` 按字母范围归片）。条目字段表见 `docs/cgl-libs.md` 2.3.2，JSON Schema 见 `schema/module-entry.schema.json`。
+2. 在 `modules/source/<range>.json` 的 `modules` 数组中新增条目（顶层仍使用 `schema_version`、`generated_at`、`range`、`modules`；`range` 与文件名一致）（`range` 由模块 id 的首字符决定：`[0-9]` 归 `0-9.json`，`[a-z]` 按字母范围归片）。条目字段表见 `docs/cgl-libs.md` 2.3.2，JSON Schema 见 `schema/module-entry.schema.json`。
 3. 把图标放到 `assets/icons/<module-id>.png`（PNG，建议 128x128，单文件 <= 32 KB）。
 4. 在 Release 中附带安装包与 `<资产名>.sha256` 校验文件；安装包文件名遵循 `<id>-<version>-<platform>.cglm`。
-5. **不要**修改 `index.json` 等生成物。
+5. **不要**修改 `index.json` 或 `modules/` 直属的发布文件。自动提审脚本仍写旧路径时，先更新提审目标或由维护者直接提交到源路径，不要放宽生成物守卫。
 6. 按 `.github/PULL_REQUEST_TEMPLATE.md` 逐项填写 PR 描述。
 7. 等待 CI 通过（目标 15 分钟内）与维护者审核。首个来自新作者的模块需两名维护者复核。
 
@@ -160,7 +160,7 @@ CI 的执行顺序与上面一致：PR 先检查生成物改动，再校验输�
 
 已有同步运行可在修复合并后重新运行；若 `main` 已经存在旧索引，在 Actions 手动运行 `build-index` 的 `workflow_dispatch` 来重建并签名，需要已配置 `MINISIGN_SECRET_KEY` 与 `MINISIGN_PUBLIC_KEY`。校验失败时不会跳过完整性或伪造签名。
 
-**模块发布的现有限制**：源分片和生成分片尚未分离目录，标准四键结构不能证明文件是可丢弃的旧产物。生成器会在任何写入 / 删除前检查完整条目的保留情况；唯一标准分片被误认成生成物、或输出会覆盖待审条目时，明确失败且不改产物。不要删掉条目或绕过检查来让 CI 通过；模块源 / 产物目录迁移仍是待办。本次 MCBE 工作流修复不宣称解决该所有权问题，也未改动客户端的发布入口。
+**旧分片迁移**：现有客户端路径和 schema 不变。生成器只读取 `modules/source/` 的条目，保留待审与拒绝条目的源记录。旧发布分片只有在既有索引的摘要和大小与磁盘一致，或其所有完整条目仍保留在本次发布结果时才允许覆盖；未知旧源文件会使生成失败，维护者须先核对并迁移，不能直接删除。
 
 ## 九、许可证
 

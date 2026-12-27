@@ -54,10 +54,11 @@ import {
   repoRelative,
   readJsonFile,
   toPosix,
-  listShardFiles,
+  listSourceShardFiles,
+  listPublishedShardFiles,
+  isGeneratedPath,
   collectModuleEntries,
   shardRangeForId,
-  isGeneratedShardFile,
   derivePermissions,
   compareSemver,
   isValidSemver,
@@ -223,27 +224,30 @@ function stepGeneratedGuard() {
 
   let changed = [];
   try {
-    const out = execFileSync('git', ['diff', '--name-only', `${base}...HEAD`], {
+    const out = execFileSync('git', ['diff', '--no-renames', '--name-only', `${base}...HEAD`], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
     });
     changed = out.split('\n').map((s) => s.trim()).filter(Boolean).map(toPosix);
     // 工作区未提交的改动也要覆盖（本地跑时常见）。
-    const out2 = execFileSync('git', ['diff', '--name-only', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' });
-    changed = changed.concat(out2.split('\n').map((s) => s.trim()).filter(Boolean).map(toPosix));
+    const out2 = execFileSync('git', ['diff', '--no-renames', '--name-only', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' });
+    const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], {
+      cwd: REPO_ROOT, encoding: 'utf8',
+    });
+    changed = changed.concat(`${out2}\n${untracked}`.split('\n').map((s) => s.trim()).filter(Boolean).map(toPosix));
   } catch (err) {
     warn(step, 'git', `git diff 执行失败：${err.message}`);
     return;
   }
 
-  const offenders = [...new Set(changed)].filter((f) => GENERATED_FILES.includes(f));
+  const offenders = [...new Set(changed)].filter(isGeneratedPath);
   for (const f of offenders) {
     error(
       step,
       f,
       '文件',
       '生成物不得人工改动（由 CI 产出）',
-      `出现在 diff 中；这些文件由 CI 生成：${GENERATED_FILES.join(', ')}。请回退该文件的改动。`,
+      `出现在 diff 中；根索引与 modules/ 的直接 JSON 文件由 CI 生成。请回退该文件的改动。`,
     );
   }
   if (offenders.length === 0) ok(step, `未发现被人工改动的生成物（比对基准 ${base}）`);
@@ -304,7 +308,7 @@ function stepSchema(opts) {
   let checked = 0;
 
   // 分片
-  for (const shard of listShardFiles()) {
+  for (const shard of [...listSourceShardFiles(), ...(opts.sourceOnly ? [] : listPublishedShardFiles())]) {
     let doc;
     try {
       doc = readJsonFile(shard.absPath);
@@ -313,6 +317,9 @@ function stepSchema(opts) {
       continue;
     }
     run(shard.relativePath, doc, shardSchema);
+    if (doc?.range !== shard.range) {
+      error(step, shard.relativePath, 'range', shard.range, JSON.stringify(doc?.range));
+    }
     checked += 1;
   }
 
@@ -344,23 +351,7 @@ function collectEntries() {
   const { entries, errors: readErrors } = collectModuleEntries();
   for (const msg of readErrors) error('step4-schema', 'modules/', '(文件)', '可解析', msg);
 
-  // 与 build-index.mjs 保持一致：本工具自己产出的分片不是"新条目来源"，而是对已有条目的
-  // 重新归位。若不过滤，同一条 id 会因为同时出现在源分片与生成分片里而被误判为重复。
-  // 判据见 build-index.mjs 的 isOwnGeneratedShardFile，此处复用同一实现。
-  const filtered = [];
-  const skipped = new Set();
-  for (const item of entries) {
-    if (skipped.has(item.sourcePath)) continue;
-    if (isGeneratedShardFile(item.sourcePath)) {
-      skipped.add(item.sourcePath);
-      continue;
-    }
-    filtered.push(item);
-  }
-  if (skipped.size > 0) {
-    ok('step4-schema', `跳过 ${skipped.size} 个本工具产出的分片（不参与唯一性判定）：${[...skipped].join(', ')}`);
-  }
-  return filtered;
+  return entries;
 }
 
 function stepIdUnique(entries) {
@@ -414,20 +405,11 @@ function stepNamingAndShard(entries) {
       error(step, where, 'i18n_namespace', '匹配 ^[a-z][a-z0-9-]{2,31}$（单段、无点号）', JSON.stringify(ns));
     }
 
-    // 分片归属：防"模块被放进错误分片导致客户端漏查"（2.8.2 第 7 步）。
-    //
-    // 判定范围有讲究：2.3.4 规定的是 **build-index 产出的分片文件名**必须与 id 首字符
-    // 对应（`<range>.json`）。而 modules/ 下由维护者/提审 bot 手写的"源分片"并没有
-    // 命名约束——build-index 会按 id 把它们重新归位到正确 range 的文件里。
-    // 因此这里只对"生成物形态"的文件（文件名即 range、且 range 是合法范围标识）
-    // 校验归属；源文件放错不影响客户端查询，强行报错只会让 CI 对合法 PR 误报。
+    // 源分片路径与 id 的首字符范围必须匹配。
     if (typeof id === 'string' && id.length > 0) {
       const declared = item.declaredRange;
-      const isRangeLikeName = declared !== null && declared !== undefined
-        && /^([a-z]-[a-z]|[0-9]-[0-9]|_other)$/.test(declared)
-        && item.sourcePath === `modules/${declared}.json`;
       const expectedRange = shardRangeForId(id);
-      if (isRangeLikeName && declared !== expectedRange) {
+      if (declared !== expectedRange) {
         error(
           step,
           where,
@@ -587,6 +569,11 @@ function stepYankAndAssets(entries) {
     const e = item.entry;
     const where = typeof e.id === 'string' ? e.id : item.sourcePath;
 
+    // 官方身份由维护者核验；未核验的条目不得进入发布索引。
+    if (e.status === 'approved' && e.author?.verified !== true) {
+      error(step, where, 'author.verified', '官方条目必须为 true', JSON.stringify(e.author?.verified));
+    }
+
     // yanked 为 true 时 yank_reason 必填（2.3.2）。
     if (e.yanked === true) {
       if (typeof e.yank_reason !== 'string' || e.yank_reason.trim() === '') {
@@ -729,7 +716,7 @@ function stepMcbeConsistency() {
 function stepGeneratedConsistency() {
   const step = 'step13-generated-consistency';
 
-  for (const shard of listShardFiles()) {
+  for (const shard of listPublishedShardFiles()) {
     const size = statSync(shard.absPath).size;
     if (size > SHARD_MAX_BYTES) {
       error(

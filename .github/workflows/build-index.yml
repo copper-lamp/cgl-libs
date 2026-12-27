@@ -11,17 +11,13 @@ on:
     branches: [main]
     # 只在会改变元数据内容的路径上触发（2.8.4 第 1 步）。
     paths:
-      - 'modules/**'
+      - 'modules/source/**'
       - 'mcbe/**'
       - 'assets/**'
       - 'schema/**'
       - 'tools/**'
       - '.gitattributes'
       - '.github/workflows/build-index.yml'
-      # 同一事件不能同时使用 paths 与 paths-ignore，排除项放在 paths 的末尾。
-      # 根目录的 index.json / sha256 / minisig 没有命中正向规则，无需再次排除。
-      - '!modules/_index.json'
-      - '!modules/by-id.json'
   # 用于修复旧快照、签名 Secret 配置后重试，不必再制造输入变更。
   workflow_dispatch:
 
@@ -85,9 +81,7 @@ jobs:
       # 提交前先自查：避免把一份验签不过或结构不对的索引推上 main。
       - name: Verify signature before commit
         id: verify_signature
-        env:
-          MINISIGN_PUBLIC_KEY: ${{ secrets.MINISIGN_PUBLIC_KEY }}
-        run: node tools/sign.mjs --verify
+        run: node tools/sign.mjs --verify --public-key .local/cgl-libs.pub
 
       - name: Verify reproducibility
         run: node tools/build-index.mjs --check
@@ -131,7 +125,7 @@ jobs:
             index.json.minisig
             modules/_index.json
             modules/by-id.json
-            modules/*.json
+            :(glob)modules/*.json
           skip_dirty_check: false
           skip_fetch: false
 

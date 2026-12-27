@@ -23,7 +23,7 @@
 | 变更前版本 | |
 | 变更后版本 | |
 | 目标 channel（stable / beta / dev） | |
-| 涉及分片文件（如 `modules/s-u.json`） | |
+| 涉及分片文件（如 `modules/source/s-u.json`） | |
 
 ## 三、安装包 sha256 的计算方式
 
@@ -59,7 +59,7 @@
 - [ ] sha256 已复核（`node tools/validate.mjs --assets`，与实际下载计算值一致）
 - [ ] 下载链接可达，且不是会被覆盖的可变地址（如 `.../latest/download/...`）
 - [ ] 未修改 `index.json`（该文件由 CI 生成，人工修改会被 CI 拒绝）
-- [ ] 未修改 `index.json.sha256` / `index.json.minisig` / `modules/_index.json` / `modules/by-id.json`（均为 CI 生成物）
+- [ ] 未修改 `index.json.sha256` / `index.json.minisig` / `modules/_index.json` / `modules/by-id.json` / `modules/<range>.json`（均为 CI 生成物）
 - [ ] `permissions` 声明与模块实际行为一致（审核红线第 7 条）
 - [ ] 若声明了 `filesystem:game-dir` / `account:read` / `process:spawn`，已在本 PR 中说明理由
 - [ ] `min_launcher` / `max_launcher` 区间合法（可解析为 semver，且不语义倒挂）

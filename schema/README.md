@@ -8,7 +8,7 @@
 |---|---|---|
 | `index.schema.json` | 顶层索引 `index.json` | 2.2 |
 | `module-entry.schema.json` | 单条模块条目（被分片引用） | 2.3.2 / 2.3.6 |
-| `module-shard.schema.json` | 模块分片 `modules/<range>.json` | 2.3.1 |
+| `module-shard.schema.json` | 源分片 `modules/source/<range>.json` 与发布分片 `modules/<range>.json` | 2.3.1 |
 | `module-index.schema.json` | 分片清单 `modules/_index.json` | 2.3.3 |
 | `by-id.schema.json` | id 定位表 `modules/by-id.json` | 2.3.3 |
 | `mcbe-manifest.schema.json` | MCBE 版本主清单 `mcbe/manifest.json` | 2.4.3 |

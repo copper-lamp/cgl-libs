@@ -65,13 +65,11 @@ import {
   formatBytes,
   nowRfc3339,
   isRfc3339,
-  listShardFiles,
+  listPublishedShardFiles,
   collectModuleEntries,
   groupApprovedEntries,
   shardPathForRange,
   shardRangeForId,
-  rangeForShardPath,
-  isGeneratedShardFile,
   buildIndexEntry,
   repoRelative,
   buildMirrorUrls,
@@ -186,40 +184,9 @@ function buildArtifacts({ commit, commitSource, generatedAt, strictShardSize }) 
   const notes = [];
   const files = new Map();
 
-  const { entries, errors } = collectModuleEntries();
-
-  // ---------------------------------------------------------------------------
-  // 幂等性处理（关键设计点）
-  // ---------------------------------------------------------------------------
-  // 2.8.4 说"扫描 modules/*.json"，但 build-index **自己写出的分片也在 modules/ 下**。
-  // 若不加区分，第二次运行会把上一次的产物当成新的输入来源，导致条目被重复计入
-  // （实测：4 条会被读成 8 条）。这正是 1.8 要求"同一次 CI 运行产出、不允许人工改动"
-  // 所指向的脆弱点。
-  //
-  // 判据：一个分片文件若"恰好像是本工具的产物"，即
-  //   - 顶层键集合与生成格式完全一致，且
-  //   - range 字段等于文件名，且
-  //   - 内部每条 approved 条目的 id 首字符确实落在该 range 内
-  // 就认定为生成物：它的内容是对已有条目的**重新归位**，而不是新条目来源。
-  //
-  // 归属正确的生成物可以安全跳过（其内容必然已由源分片提供）；归属错误或含异类条目的
-  // 文件则会被当作源分片处理——这与 2.3.4"分片归属由 CI 校验"一致，validate.mjs 会
-  // 对放错位置的分片报错。
-  // ---------------------------------------------------------------------------
-  // 逐个源文件做归属判定，而不是逐条判定：分片是文件级概念。
-  const generatedShards = new Set(); // relativePath 集合
-  const sourceEntries = [];
-  for (const item of entries) {
-    if (generatedShards.has(item.sourcePath)) continue;
-    if (isGeneratedShardFile(item.sourcePath)) {
-      generatedShards.add(item.sourcePath);
-      continue;
-    }
-    sourceEntries.push(item);
-  }
-
+  const { entries: sourceEntries, errors } = collectModuleEntries();
   if (errors.length > 0) {
-    fail(`modules/ 下存在无法解析的分片文件，先修好再生成：\n  - ${errors.join('\n  - ')}`);
+    fail('modules/source/ 下存在无法解析的分片文件，先修好再生成：\n  - ' + errors.join('\n  - '));
   }
 
   const totalOnDisk = sourceEntries.length;
@@ -405,28 +372,31 @@ function stableStringify(value) {
 }
 
 // ---------------------------------------------------------------------------
-// 写盘保全：来源和生成物尚共用目录，拒绝无法证明安全的覆盖或删除。
+// 写盘保全：旧发布索引记录了分片的准确字节；未被记录的文件可能是旧源数据。
 // ---------------------------------------------------------------------------
 
 function assertShardEntriesPreserved(files) {
-  for (const shard of listShardFiles()) {
-    const replacement = files.get(shard.relativePath);
-    const willDelete = !replacement && isGeneratedShardFile(shard.relativePath);
-    if (!replacement && !willDelete) continue;
+  const shards = listPublishedShardFiles();
+  if (shards.length === 0) return;
+  const indexPath = join(REPO_ROOT, 'index.json');
+  const previousIndex = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, 'utf8')) : null;
+  const previousShards = new Map((previousIndex?.entries ?? [])
+    .filter((entry) => entry.kind === 'module_shard').map((entry) => [entry.path, entry]));
+  for (const shard of shards) {
+    const bytes = readFileSync(shard.absPath);
+    const previous = previousShards.get(shard.relativePath);
+    if (previous?.size === bytes.length && previous.sha256 === sha256Hex(bytes)) continue;
 
-    const original = JSON.parse(readFileSync(shard.absPath, 'utf8'));
-    for (const entry of original.modules) {
-      const outputPath = typeof entry.id === 'string' ? shardPathForRange(shardRangeForId(entry.id)) : null;
-      const retained = outputPath === null ? [] : (files.get(outputPath)?.doc?.modules ?? []);
-      if (retained.some((candidate) => isDeepStrictEqual(candidate, entry))) continue;
-      fail(
-        `拒绝${willDelete ? '删除' : '覆盖'} ${shard.relativePath}：条目 ${JSON.stringify(entry.id ?? '(无 id)')} ` +
-        '没有完整保留在本次生成结果中。未写入或删除任何生成物。\n' +
-        '  源分片与生成分片目前共用目录和结构，不能仅凭格式推断来源后丢弃唯一条目，\n' +
-        '  也不能用 approved 输出覆盖 pending / rejected 输入。请先明确输入与生成物的所有权，\n' +
-        '  不要删除源数据或绕过该保全检查来让 CI 通过。',
-      );
-    }
+    const original = JSON.parse(bytes.toString('utf8'));
+    // Unindexed legacy data may only be replaced when each complete record already
+    // survives in the new output. An unfamiliar filename must be migrated explicitly.
+    if (files.has(shard.relativePath) && Array.isArray(original?.modules) && original.modules.every((entry) => {
+      const outputPath = typeof entry?.id === 'string' ? shardPathForRange(shardRangeForId(entry.id)) : null;
+      return files.get(outputPath)?.doc?.modules?.some((candidate) => isDeepStrictEqual(candidate, entry));
+    })) continue;
+
+    fail('拒绝覆盖或删除 ' + shard.relativePath + '：未能确认是既有发布分片或完整保留旧条目。' +
+      '请先核对并迁移源数据到 modules/source/；未写入或删除任何生成物。');
   }
 }
 
@@ -503,20 +473,14 @@ const report = {
 };
 
 if (!opts.check) {
-  // 所有保全检查都必须在第一次写入或删除之前完成。标准源分片与生成分片
-  // 目前共用目录和结构，不能仅凭形状认定一份非空文件可以安全丢弃。
+  // 先验证旧分片归属，再写入或清理任何发布文件。
   assertShardEntriesPreserved(files);
 
-  // 写盘模式：清理"本次不再产出、但确实是自己旧产物"的分片，避免幽灵分片残留。
-  // 关键约束：只删 isOwnGeneratedShardFile 认定为产物的文件。维护者手写的源分片一律
-  // 不动——哪怕它当前没有 approved 条目，也可能含着待审核的 pending 条目，
-  // 静默删除等于丢数据。
   const expected = new Set(plan.shardPaths);
-  for (const shard of listShardFiles()) {
+  for (const shard of listPublishedShardFiles()) {
     if (expected.has(shard.relativePath)) continue;
-    if (!isGeneratedShardFile(shard.relativePath)) continue;
     rmSync(shard.absPath);
-    process.stdout.write(`[build-index] 移除不再产出的旧分片 ${shard.relativePath}\n`);
+    plan.notes.push(`移除不再产出的旧分片 ${shard.relativePath}`);
   }
 
   for (const [relativePath, artifact] of files) {
@@ -599,16 +563,10 @@ if (opts.check) {
     }
   }
 
-  // --check 还要发现"幽灵生成物"：长得像本工具产物、但本次并不产出的分片文件。
-  //
-  // 注意不能把"含 approved 条目的源分片"当成错误：源分片本来就是输入，build-index 会
-  // 把它们按 id 重新归位到正确的 range，这正是 2.3.4 的分配职责。误报会让 CI 永远红。
-  // 真正该报的是"上次生成的、这次不该存在的产物"（例如某 range 的条目被全部移除后
-  // 残留的文件），其判据就是 isOwnGeneratedShardFile。
+  // --check 也拒绝发布目录中不应存在的任何旧分片。
   const expectedShards = new Set(plan.shardPaths);
-  for (const shard of listShardFiles()) {
+  for (const shard of listPublishedShardFiles()) {
     if (expectedShards.has(shard.relativePath)) continue;
-    if (!isGeneratedShardFile(shard.relativePath)) continue;
     checkFailures.push(
       `${shard.relativePath}: 是本工具的旧产物但本次不应产出（该 range 下已无 approved 条目）。` +
         '移除该文件后重新运行 build-index（见 2.3.4：range 归属由 build-index 决定）。',
